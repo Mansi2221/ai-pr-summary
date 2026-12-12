@@ -1,5 +1,8 @@
 # AI PR Summary
 
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-AI%20PR%20Summary-blue?style=flat-square&logo=github)](https://github.com/marketplace/actions/ai-pr-summary)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+
 A GitHub Action that automatically generates PR descriptions from your diffs using Claude or GPT. Never write a PR description again.
 
 ## Why?
