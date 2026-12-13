@@ -8,7 +8,14 @@
     "lint": "eslint src/",
     "test": "jest"
   },
-  "keywords": ["github-action", "ai", "pr-summary", "code-review", "claude", "openai"],
+  "keywords": [
+    "github-action",
+    "ai",
+    "pr-summary",
+    "code-review",
+    "claude",
+    "openai"
+  ],
   "author": "Mansi2221",
   "license": "MIT",
   "dependencies": {
@@ -20,6 +27,8 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@vercel/ncc": "^0.38.3",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
