@@ -35681,6 +35681,7 @@ const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
 const anthropic_1 = __nccwpck_require__(9222);
 const openai_1 = __nccwpck_require__(8238);
+const utils_1 = __nccwpck_require__(1798);
 const DEFAULT_PROMPT = `You are a senior engineer reviewing a pull request. Based on the diff below, write a clear PR description.
 
 ## Instructions
@@ -35723,12 +35724,17 @@ async function run() {
         const prTitle = context.payload.pull_request.title;
         const owner = context.repo.owner;
         const repo = context.repo.repo;
-        const provider = core.getInput('provider');
+        const providerInput = core.getInput('provider');
         const apiKey = core.getInput('api-key', { required: true });
         const model = core.getInput('model');
         const maxDiffSize = parseInt(core.getInput('max-diff-size'), 10);
         const githubToken = core.getInput('github-token');
         const customTemplate = core.getInput('template');
+        if (isNaN(maxDiffSize) || maxDiffSize <= 0) {
+            core.setFailed('max-diff-size must be a positive integer.');
+            return;
+        }
+        const provider = (0, utils_1.validateProvider)(providerInput);
         const octokit = github.getOctokit(githubToken);
         core.info(`Generating summary for PR #${pullNumber}: ${prTitle}`);
         const diff = await getDiff(octokit, owner, repo, pullNumber, maxDiffSize);
@@ -35737,9 +35743,7 @@ async function run() {
             return;
         }
         const promptTemplate = customTemplate || DEFAULT_PROMPT;
-        const prompt = promptTemplate
-            .replace('{diff}', diff)
-            .replace('{title}', prTitle);
+        const prompt = (0, utils_1.buildPrompt)(promptTemplate, diff, prTitle);
         let summary;
         if (provider === 'openai') {
             summary = await (0, openai_1.generateWithOpenAI)(apiKey, model || 'gpt-4o', prompt);
@@ -35748,18 +35752,7 @@ async function run() {
             summary = await (0, anthropic_1.generateWithAnthropic)(apiKey, model || 'claude-sonnet-4-20250514', prompt);
         }
         const existingBody = context.payload.pull_request.body || '';
-        const marker = '<!-- ai-pr-summary -->';
-        const aiSection = `${marker}\n\n${summary}\n\n${marker}`;
-        let newBody;
-        if (existingBody.includes(marker)) {
-            const regex = new RegExp(`${marker}[\\s\\S]*${marker}`);
-            newBody = existingBody.replace(regex, aiSection);
-        }
-        else {
-            newBody = existingBody
-                ? `${existingBody}\n\n---\n\n${aiSection}`
-                : aiSection;
-        }
+        const newBody = (0, utils_1.mergeBody)(existingBody, summary);
         await octokit.rest.pulls.update({
             owner,
             repo,
@@ -35796,16 +35789,24 @@ exports.generateWithAnthropic = generateWithAnthropic;
 const sdk_1 = __importDefault(__nccwpck_require__(121));
 async function generateWithAnthropic(apiKey, model, prompt) {
     const client = new sdk_1.default({ apiKey });
-    const response = await client.messages.create({
-        model,
-        max_tokens: 1024,
-        messages: [{ role: 'user', content: prompt }],
-    });
-    const block = response.content[0];
-    if (block.type === 'text') {
-        return block.text;
+    try {
+        const response = await client.messages.create({
+            model,
+            max_tokens: 1024,
+            messages: [{ role: 'user', content: prompt }],
+        });
+        const block = response.content[0];
+        if (block?.type === 'text') {
+            return block.text;
+        }
+        throw new Error(`Unexpected response format from Anthropic (got ${block?.type ?? 'empty content'})`);
     }
-    throw new Error('Unexpected response format from Anthropic');
+    catch (error) {
+        if (error instanceof sdk_1.default.APIError) {
+            throw new Error(`Anthropic API error (${error.status}): ${error.message}`);
+        }
+        throw error;
+    }
 }
 
 
@@ -35824,16 +35825,73 @@ exports.generateWithOpenAI = generateWithOpenAI;
 const openai_1 = __importDefault(__nccwpck_require__(2583));
 async function generateWithOpenAI(apiKey, model, prompt) {
     const client = new openai_1.default({ apiKey });
-    const response = await client.chat.completions.create({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        max_tokens: 1024,
-    });
-    const content = response.choices[0]?.message?.content;
-    if (!content) {
-        throw new Error('Empty response from OpenAI');
+    try {
+        const response = await client.chat.completions.create({
+            model,
+            messages: [{ role: 'user', content: prompt }],
+            max_tokens: 1024,
+        });
+        const content = response.choices[0]?.message?.content;
+        if (!content) {
+            throw new Error('Empty response from OpenAI — the model returned no content');
+        }
+        return content;
     }
-    return content;
+    catch (error) {
+        if (error instanceof openai_1.default.APIError) {
+            throw new Error(`OpenAI API error (${error.status}): ${error.message}`);
+        }
+        throw error;
+    }
+}
+
+
+/***/ }),
+
+/***/ 1798:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.AI_MARKER = void 0;
+exports.mergeBody = mergeBody;
+exports.buildPrompt = buildPrompt;
+exports.validateProvider = validateProvider;
+/** HTML comment marker used to delimit the AI-generated section in PR bodies. */
+exports.AI_MARKER = '<!-- ai-pr-summary -->';
+/**
+ * Merge an AI-generated summary into an existing PR body.
+ *
+ * - If the body already contains a marked AI section, it is replaced in-place.
+ * - If the body has other content, the AI section is appended after a separator.
+ * - If the body is empty, the AI section becomes the entire body.
+ */
+function mergeBody(existingBody, summary) {
+    const aiSection = `${exports.AI_MARKER}\n\n${summary}\n\n${exports.AI_MARKER}`;
+    if (existingBody.includes(exports.AI_MARKER)) {
+        const regex = new RegExp(`${exports.AI_MARKER}[\\s\\S]*${exports.AI_MARKER}`);
+        return existingBody.replace(regex, aiSection);
+    }
+    return existingBody
+        ? `${existingBody}\n\n---\n\n${aiSection}`
+        : aiSection;
+}
+/**
+ * Build the final prompt by substituting `{diff}` and `{title}` placeholders.
+ */
+function buildPrompt(template, diff, title) {
+    return template.replace('{diff}', diff).replace('{title}', title);
+}
+/**
+ * Validate that a provider name is one we support.
+ */
+function validateProvider(provider) {
+    const normalized = provider.trim().toLowerCase();
+    if (normalized !== 'anthropic' && normalized !== 'openai') {
+        throw new Error(`Unsupported provider "${provider}". Must be "anthropic" or "openai".`);
+    }
+    return normalized;
 }
 
 
