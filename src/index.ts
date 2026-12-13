@@ -2,6 +2,7 @@ import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { generateWithAnthropic } from './providers/anthropic';
 import { generateWithOpenAI } from './providers/openai';
+import { mergeBody, buildPrompt, validateProvider } from './utils';
 
 const DEFAULT_PROMPT = `You are a senior engineer reviewing a pull request. Based on the diff below, write a clear PR description.
 
@@ -57,13 +58,19 @@ async function run(): Promise<void> {
     const owner = context.repo.owner;
     const repo = context.repo.repo;
 
-    const provider = core.getInput('provider');
+    const providerInput = core.getInput('provider');
     const apiKey = core.getInput('api-key', { required: true });
     const model = core.getInput('model');
     const maxDiffSize = parseInt(core.getInput('max-diff-size'), 10);
     const githubToken = core.getInput('github-token');
     const customTemplate = core.getInput('template');
 
+    if (isNaN(maxDiffSize) || maxDiffSize <= 0) {
+      core.setFailed('max-diff-size must be a positive integer.');
+      return;
+    }
+
+    const provider = validateProvider(providerInput);
     const octokit = github.getOctokit(githubToken);
 
     core.info(`Generating summary for PR #${pullNumber}: ${prTitle}`);
@@ -76,9 +83,7 @@ async function run(): Promise<void> {
     }
 
     const promptTemplate = customTemplate || DEFAULT_PROMPT;
-    const prompt = promptTemplate
-      .replace('{diff}', diff)
-      .replace('{title}', prTitle);
+    const prompt = buildPrompt(promptTemplate, diff, prTitle);
 
     let summary: string;
 
@@ -93,18 +98,7 @@ async function run(): Promise<void> {
     }
 
     const existingBody = context.payload.pull_request.body || '';
-    const marker = '<!-- ai-pr-summary -->';
-    const aiSection = `${marker}\n\n${summary}\n\n${marker}`;
-
-    let newBody: string;
-    if (existingBody.includes(marker)) {
-      const regex = new RegExp(`${marker}[\\s\\S]*${marker}`);
-      newBody = existingBody.replace(regex, aiSection);
-    } else {
-      newBody = existingBody
-        ? `${existingBody}\n\n---\n\n${aiSection}`
-        : aiSection;
-    }
+    const newBody = mergeBody(existingBody, summary);
 
     await octokit.rest.pulls.update({
       owner,

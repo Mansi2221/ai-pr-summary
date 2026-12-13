@@ -1,24 +1,10 @@
 import { describe, it, expect } from "vitest";
-
-const marker = "<!-- ai-pr-summary -->";
-
-function mergeBody(existingBody: string, summary: string): string {
-  const aiSection = `${marker}\n\n${summary}\n\n${marker}`;
-  if (existingBody.includes(marker)) {
-    const regex = new RegExp(`${marker}[\\s\\S]*${marker}`);
-    return existingBody.replace(regex, aiSection);
-  }
-  return existingBody ? `${existingBody}\n\n---\n\n${aiSection}` : aiSection;
-}
-
-function buildPrompt(template: string, diff: string, title: string): string {
-  return template.replace("{diff}", diff).replace("{title}", title);
-}
+import { mergeBody, buildPrompt, validateProvider, AI_MARKER } from "./utils";
 
 describe("mergeBody", () => {
   it("inserts AI section into empty body", () => {
     const result = mergeBody("", "Generated summary");
-    expect(result).toContain(marker);
+    expect(result).toContain(AI_MARKER);
     expect(result).toContain("Generated summary");
   });
 
@@ -30,7 +16,7 @@ describe("mergeBody", () => {
   });
 
   it("replaces existing AI section", () => {
-    const existing = `Some text\n\n${marker}\n\nOld summary\n\n${marker}\n\nMore text`;
+    const existing = `Some text\n\n${AI_MARKER}\n\nOld summary\n\n${AI_MARKER}\n\nMore text`;
     const result = mergeBody(existing, "Updated summary");
     expect(result).toContain("Updated summary");
     expect(result).not.toContain("Old summary");
@@ -39,7 +25,7 @@ describe("mergeBody", () => {
   });
 
   it("preserves surrounding content on replacement", () => {
-    const existing = `Before\n\n${marker}\n\nOld\n\n${marker}\n\nAfter`;
+    const existing = `Before\n\n${AI_MARKER}\n\nOld\n\n${AI_MARKER}\n\nAfter`;
     const result = mergeBody(existing, "New");
     expect(result.startsWith("Before")).toBe(true);
     expect(result.endsWith("After")).toBe(true);
@@ -54,5 +40,24 @@ describe("buildPrompt", () => {
     expect(result).toContain("file changes here");
     expect(result).not.toContain("{title}");
     expect(result).not.toContain("{diff}");
+  });
+});
+
+describe("validateProvider", () => {
+  it("accepts 'anthropic'", () => {
+    expect(validateProvider("anthropic")).toBe("anthropic");
+  });
+
+  it("accepts 'openai'", () => {
+    expect(validateProvider("openai")).toBe("openai");
+  });
+
+  it("normalizes whitespace and case", () => {
+    expect(validateProvider("  Anthropic  ")).toBe("anthropic");
+    expect(validateProvider("OpenAI")).toBe("openai");
+  });
+
+  it("rejects unsupported providers", () => {
+    expect(() => validateProvider("gemini")).toThrow("Unsupported provider");
   });
 });
